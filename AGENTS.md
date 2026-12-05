@@ -15,6 +15,7 @@ secrets, tokens or account IDs.
 | `node-check.yml` | one job per TypeScript/Astro app: same commands |
 | `fly-deploy.yml` | py-service apps: Fly deploy + `/health` commit check |
 | `cloudflare-deploy.yml` | astro-site apps: build artifact → Workers static assets |
+| `dependabot-auto-merge.yml` | opted-in repos with required CI: Dependabot minor and patch auto-merge, tested by `tests/dependabot-auto-merge.test.rb` |
 | `ci.yml` | this repo's own CI; ends in `ci-ok` |
 
 `tests/fixture/` is a minimal stand-in for a generated repo that `ci.yml` runs the check
