@@ -1,0 +1,114 @@
+name: Dependabot auto-merge
+
+on:
+  workflow_call:
+
+permissions: {}
+
+jobs:
+  eligibility:
+    if: >-
+      github.event_name == 'pull_request_target' &&
+      contains(fromJSON('["opened", "reopened", "synchronize"]'), github.event.action) &&
+      github.event.pull_request.user.login == 'dependabot[bot]' &&
+      github.event.pull_request.base.repo.full_name == github.repository &&
+      github.event.pull_request.base.ref == github.event.repository.default_branch &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.event.pull_request.state == 'open' &&
+      !github.event.pull_request.draft
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      pull-requests: read
+    outputs:
+      eligible: ${{ steps.policy.outputs.eligible }}
+    steps:
+      # v3.1.0 derives metadata from the first commit. A single verified Dependabot
+      # commit matching the event head ensures the metadata covers that revision.
+      - name: Verify the metadata source
+        id: source
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        shell: bash
+        run: |
+          commits="$(gh api "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}/commits?per_page=2")"
+          if jq -e --arg head "$HEAD_SHA" '
+            type == "array" and length == 1 and
+            .[0].sha == $head and
+            .[0].author.login == "dependabot[bot]" and
+            .[0].commit.verification.verified == true
+          ' <<< "$commits" > /dev/null; then
+            echo 'verified=true' >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Read verified Dependabot metadata
+        id: metadata
+        if: steps.source.outputs.verified == 'true'
+        uses: dependabot/fetch-metadata@25dd0e34f4fe68f24cc83900b1fe3fe149efef98 # v3.1.0
+        with:
+          github-token: ${{ github.token }}
+
+      - name: Check every dependency update
+        id: policy
+        if: steps.source.outputs.verified == 'true'
+        env:
+          UPDATED_DEPENDENCIES_JSON: ${{ steps.metadata.outputs.updated-dependencies-json }}
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+
+          def reject_constant(value):
+              raise ValueError(f"Invalid JSON constant: {value}")
+
+          def unique_object(pairs):
+              result = dict(pairs)
+              if len(result) != len(pairs):
+                  raise ValueError("Duplicate JSON key")
+              return result
+
+          try:
+              dependencies = json.loads(
+                  os.environ.get("UPDATED_DEPENDENCIES_JSON", ""),
+                  parse_constant=reject_constant,
+                  object_pairs_hook=unique_object,
+              )
+          except ValueError:
+              dependencies = None
+
+          allowed = ("version-update:semver-minor", "version-update:semver-patch")
+          eligible = isinstance(dependencies, list) and bool(dependencies) and all(
+              isinstance(dependency, dict) and dependency.get("updateType") in allowed
+              for dependency in dependencies
+          )
+          with open(os.environ["GITHUB_OUTPUT"], "a") as output:
+              print(f"eligible={str(eligible).lower()}", file=output)
+          PY
+
+  auto-merge:
+    needs: eligibility
+    if: needs.eligibility.result == 'success' && needs.eligibility.outputs.eligible == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - name: Enable auto-merge for the verified revision
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        shell: bash
+        run: |
+          current="$(gh api "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}")"
+          if jq -e --arg base "$BASE_REF" --arg head "$HEAD_SHA" '
+            .base.ref == $base and .base.repo.default_branch == $base and
+            .head.sha == $head and .state == "open" and .draft == false
+          ' <<< "$current" > /dev/null; then
+            gh pr merge "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --auto --squash --match-head-commit "$HEAD_SHA"
+          fi

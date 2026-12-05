@@ -1,8 +1,8 @@
 name: CI
 
 # This repo's own checks: the security workflow on itself, plus a run of each
-# check workflow against the fixture apps in tests/fixture/. ci-ok is the one
-# required status check on main.
+# check workflow against the fixture apps in tests/fixture/ and fixtures for
+# the Dependabot policy. ci-ok is the one required status check on main.
 on:
   push:
     branches: [main]
@@ -31,10 +31,19 @@ jobs:
       app: node-fixture
       working-directory: ./tests/fixture
 
+  dependabot-policy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: ruby tests/dependabot-auto-merge.test.rb
+
   # Fails when any job above failed or was cancelled. No skips are allowed here.
   ci-ok:
     if: always()
-    needs: [security, python-check, node-check]
+    needs: [security, python-check, node-check, dependabot-policy]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
