@@ -1,0 +1,14 @@
+name: Dependabot auto-merge
+
+on:
+  pull_request_target:
+    types: [opened, reopened, synchronize]
+
+permissions: {}
+
+jobs:
+  auto-merge:
+    permissions:
+      contents: write
+      pull-requests: write
+    uses: Disco-Dad/shared-workflows/.github/workflows/dependabot-auto-merge.yml@3acc4d8cedb06206f14c0cebcd796aad5a392e6a # v1.1.0
